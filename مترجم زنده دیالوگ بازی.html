@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>مترجم زنده دیالوگ بازی</title>
+<meta name="claude:search" content="A live translator page: it listens to English speech from a game or TV through the microphone and shows a Persian (Farsi) translation as large subtitles, with an optional spoken Persian voice. Dark subtitle-style look. Similar to live captions or a live subtitle translator.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f6f4;--fg:#1b1b1a;--muted:#6b6b66;--card:#ffffff;--accent:#d9480f;--line:#dcdcd6;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101012;--fg:#f2f2ee;--muted:#9a9a94;--card:#1a1a1d;--accent:#ff8a4c;--line:#2c2c30}}
+:root[data-theme="dark"]{--bg:#101012;--fg:#f2f2ee;--muted:#9a9a94;--card:#1a1a1d;--accent:#ff8a4c;--line:#2c2c30}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:Vazirmatn,Tahoma,"Segoe UI",system-ui,sans-serif;min-height:100vh}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:6px 0 12px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:12px 18px;border-radius:12px;cursor:pointer}
+button.main{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700;flex:1;min-width:150px}
+button.on{outline:2px solid var(--accent)}
+label{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:14px}
+#status{color:var(--muted);font-size:14px;margin:4px 0 12px}
+#live{direction:ltr;text-align:left;color:var(--muted);font-style:italic;min-height:24px;padding:6px 2px}
+.line{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+.fa{font-size:clamp(22px,5vw,30px);line-height:1.7;font-weight:600}
+.en{direction:ltr;text-align:left;color:var(--muted);font-size:14px;margin-top:6px}
+.err{color:#c92a2a}
+</style>
+</head>
+<body>
+<main>
+<h1>🎮 مترجم زنده دیالوگ (انگلیسی ← فارسی)</h1>
+<div class="bar">
+  <button class="main" id="go">🎙️ شروع گوش دادن</button>
+  <button id="tts">🔊 خواندن با صدا: خاموش</button>
+</div>
+<div class="bar">
+  <label>اندازه متن <input type="range" id="size" min="18" max="44" value="28"></label>
+</div>
+<div id="status">در حال بررسی...</div>
+<div id="live" aria-live="polite"></div>
+<div id="out"></div>
+</main>
+<script>
+(function(){
+var go=document.getElementById('go'),ttsBtn=document.getElementById('tts'),st=document.getElementById('status'),
+live=document.getElementById('live'),out=document.getElementById('out'),size=document.getElementById('size');
+var dict=null,sample=null,speak=false,listening=false,queue=Promise.resolve();
+
+function setStatus(t,err){st.textContent=t;st.className=err?'err':'';}
+size.oninput=function(){document.documentElement.style.setProperty('--fs',size.value+'px');
+  out.querySelectorAll('.fa').forEach(function(e){e.style.fontSize=size.value+'px';});};
+
+ttsBtn.onclick=function(){
+  speak=!speak;
+  ttsBtn.textContent='🔊 خواندن با صدا: '+(speak?'روشن':'خاموش');
+  ttsBtn.classList.toggle('on',speak);
+  if(!speak){try{speechSynthesis.cancel();}catch(e){}}
+};
+
+function say(t){
+  if(!speak||!('speechSynthesis' in window))return;
+  try{var u=new SpeechSynthesisUtterance(t);u.lang='fa-IR';u.rate=1.1;
+    if(speechSynthesis.speaking&&speechSynthesis.pending)speechSynthesis.cancel();
+    speechSynthesis.speak(u);}catch(e){}
+}
+
+function addLine(en){
+  var d=document.createElement('div');d.className='line';
+  var fa=document.createElement('div');fa.className='fa';fa.textContent='...';fa.style.fontSize=size.value+'px';
+  var e=document.createElement('div');e.className='en';e.textContent=en;
+  d.appendChild(fa);d.appendChild(e);
+  out.insertBefore(d,out.firstChild);
+  while(out.children.length>30)out.removeChild(out.lastChild);
+  return fa;
+}
+
+function translate(en){
+  var target=addLine(en);
+  queue=queue.then(function(){
+    if(!sample){target.textContent='ترجمه در دسترس نیست';return;}
+    var p='You are a live subtitle translator for a video game (GTA-style, street slang, profanity is normal). '+
+      'Translate this English dialogue line into natural, colloquial Persian (Farsi). '+
+      'Keep names. Reply with ONLY the Persian translation, nothing else.\n\n'+en;
+    return sample(p,{modelTier:'quick',cache:false}).then(function(r){
+      var t=(r&&r.text||'').trim();target.textContent=t||'—';say(t);
+    }).catch(function(err){
+      target.textContent='خطا در ترجمه';
+      if(err&&err.code==='not_granted')setStatus('اجازه ترجمه داده نشد.',true);
+    });
+  });
+}
+
+function wire(){
+  dict.onPartial(function(e){live.textContent=e.text||'';});
+  dict.onFinal(function(e){var t=(e.text||'').trim();if(t.length>1)translate(t);});
+  dict.onState(function(e){
+    listening=e.state==='listening'||e.state==='starting';
+    go.textContent=listening?'⏹️ توقف':'🎙️ شروع گوش دادن';
+    if(e.state==='listening')setStatus('در حال گوش دادن به انگلیسی...');
+    if(e.state==='idle'){live.textContent='';
+      setStatus(e.reason==='viewer_stopped'||e.reason==='stopped'?'متوقف شد.':'گوش دادن تمام شد ('+(e.reason||'')+')');}
+  });
+}
+
+go.onclick=function(){
+  if(!dict){setStatus('تشخیص صدا در این مرورگر پشتیبانی نمیشود. کروم دسکتاپ یا اندروید را امتحان کنید.',true);return;}
+  if(listening){dict.stop().catch(function(){});return;}
+  // start must be called synchronously from the click
+  dict.start({language:'en'}).catch(function(err){
+    setStatus(err&&err.code==='not_granted'?'اجازه میکروفون داده نشد.':'شروع نشد: '+(err&&err.code||''),true);
+  });
+  if(sample===null&&window.claude){ // ask translation consent early
+    window.claude.use('sample').then(function(s){sample=s;}).catch(function(){});
+  }
+};
+
+if(window.claude&&window.claude.use){
+  Promise.all([window.claude.use('dictation'),window.claude.use('sample')]).then(function(r){
+    dict=r[0];sample=r[1];
+    if(dict){wire();setStatus('آماده. صدای تلویزیون را روی دیالوگ بلند و موسیقی را کم کنید و دکمه را بزنید.');}
+    else setStatus('تشخیص صدا در این مرورگر/برنامه در دسترس نیست. کروم دسکتاپ یا اندروید را امتحان کنید.',true);
+    if(!sample)setStatus('ترجمه در این محیط در دسترس نیست.',true);
+  });
+}else{
+  setStatus('این صفحه باید داخل Claude باز شود.',true);
+}
+})();
+</script>
+</body>
+</html>
